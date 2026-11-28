@@ -1,10 +1,11 @@
 """Telegram interface: any text message is a search; /sync fetches and indexes new mail."""
 import asyncio
+import re
 
 from telegram import Update
 from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
 
-from . import config, db, gmail, index, search
+from . import config, db, index, mail, search
 
 _lock = asyncio.Lock()      # one LLM job at a time
 
@@ -24,10 +25,23 @@ async def _guard(update: Update) -> bool:
     return False
 
 
+def _defang(text: str) -> str:
+    """Sender, subject and description come from untrusted email: keep Telegram from
+    turning anything in them into a tappable link."""
+    text = re.sub(r"(?i)\bhttp(s?)://", r"hxxp\1://", text)
+    return re.sub(r"(?<=\w)\.(?=[A-Za-z]{2,})", "[.]", text)
+
+
 def _do_search(question: str) -> list[str]:
     con = db.connect()
     try:
-        return [search.format_result(e) for e in search.search(con, question)]
+        results = []
+        for email in search.search(con, question):
+            text = search.format_result(email)
+            # The Gmail link on the last line is built by us, not by the email.
+            body, sep, link = text.rpartition("\nhttps://mail.google.com/")
+            results.append(_defang(body) + sep + link if sep else _defang(text))
+        return results
     finally:
         con.close()
 
@@ -35,7 +49,7 @@ def _do_search(question: str) -> list[str]:
 def _do_sync() -> str:
     con = db.connect()
     try:
-        added = gmail.sync(con, log=lambda *_: None)
+        added = mail.sync(con, log=lambda *_: None)
         indexed = index.index_pending(con, log=lambda *_: None)
         return f"Downloaded {added} new emails, indexed {indexed}."
     finally:

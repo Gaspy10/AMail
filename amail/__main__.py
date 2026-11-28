@@ -3,7 +3,7 @@ import argparse
 import sys
 import time
 
-from . import db, gmail, index, search
+from . import db, index, mail, search
 
 
 def main() -> None:
@@ -12,7 +12,7 @@ def main() -> None:
 
     parser = argparse.ArgumentParser(prog="amail")
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("sync", help="download new emails from Gmail and index them")
+    sub.add_parser("sync", help="download new emails from the mailbox and index them")
     sub.add_parser("index", help="index emails already downloaded")
     sub.add_parser("seed", help="load invented test emails (no Gmail needed) and index them")
     p_search = sub.add_parser("search", help="search emails with a natural-language question")
@@ -21,7 +21,17 @@ def main() -> None:
     sub.add_parser("list", help="show every stored email with its LLM description")
     sub.add_parser("status", help="show how many emails are stored and indexed")
     sub.add_parser("bot", help="run the Telegram bot")
+    p_login = sub.add_parser("login", help="store the mailbox password and Telegram token "
+                                           "in the OS credential store instead of .env")
+    p_login.add_argument("--from-env", action="store_true",
+                         help="only move values found in .env, do not prompt")
+    sub.add_parser("logout", help="remove stored secrets from the OS credential store")
     args = parser.parse_args()
+
+    if args.command in ("login", "logout"):
+        from . import secrets_store
+        secrets_store.login(args.from_env) if args.command == "login" else secrets_store.logout()
+        return
 
     if args.command == "bot":
         from . import bot
@@ -30,7 +40,7 @@ def main() -> None:
 
     con = db.connect()
     if args.command == "sync":
-        gmail.sync(con)
+        mail.sync(con)
         index.index_pending(con)
     elif args.command == "seed":
         from . import mock
