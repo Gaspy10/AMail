@@ -46,6 +46,9 @@ TELEGRAM_CHAT_ID = _get("TELEGRAM_CHAT_ID")
 
 DB_PATH = _get("DB_PATH", "data/amail.db")
 
+# The bot fetches and indexes new mail this often. 0 turns automatic sync off.
+SYNC_INTERVAL_MINUTES = float(_get("SYNC_INTERVAL_MINUTES", "60"))
+
 # Indexing limits (characters)
 DESCRIBE_BODY_CHARS = 2500   # how much of the body the LLM reads to describe it
 CHUNK_CHARS = 1200           # size of one raw-text embedding chunk

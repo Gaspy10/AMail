@@ -99,10 +99,31 @@ async def on_status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await update.message.reply_text(await asyncio.to_thread(_do_status))
 
 
+async def auto_sync(context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Scheduled job: fetch and index new mail. Silent unless it keeps failing."""
+    async with _lock:                   # never overlaps a search or a manual /sync
+        try:
+            print("auto sync:", await asyncio.to_thread(_do_sync), flush=True)
+            context.bot_data["sync_failures"] = 0
+        except Exception as exc:
+            failures = context.bot_data.get("sync_failures", 0) + 1
+            context.bot_data["sync_failures"] = failures
+            print(f"auto sync failed ({failures}): {exc}", flush=True)
+            if failures == 3 and config.TELEGRAM_CHAT_ID:
+                await context.bot.send_message(
+                    config.TELEGRAM_CHAT_ID,
+                    f"Automatic mail sync has failed 3 times in a row: {exc}",
+                )
+
+
 def run() -> None:
     if not config.TELEGRAM_TOKEN:
-        raise RuntimeError("Set TELEGRAM_TOKEN in .env")
+        raise RuntimeError("Set TELEGRAM_TOKEN with: python -m amail login")
     app = Application.builder().token(config.TELEGRAM_TOKEN).build()
+    if config.SYNC_INTERVAL_MINUTES > 0:
+        app.job_queue.run_repeating(
+            auto_sync, interval=config.SYNC_INTERVAL_MINUTES * 60, first=5, name="auto_sync"
+        )
     app.add_handler(CommandHandler("sync", on_sync))
     app.add_handler(CommandHandler("status", on_status))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
