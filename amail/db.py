@@ -1,10 +1,53 @@
-"""SQLite storage: emails, keyword index (FTS5) and embeddings (sqlite-vec)."""
+"""Encrypted SQLite storage (SQLCipher): emails, keyword index (FTS5), embeddings (sqlite-vec).
+
+The whole file is encrypted, including descriptions, the keyword index and the vectors.
+The key comes from AMAIL_DB_KEY if set, otherwise from the OS credential store, where a
+random one is created the first time a database is made.
+"""
 import os
-import sqlite3
+import re
+import secrets
 
 import sqlite_vec
+from sqlcipher3 import dbapi2 as sqlite3
 
 from . import config
+
+_KEY_NAME = "DB_KEY"
+
+
+def _key(creating: bool) -> str:
+    key = os.environ.get("AMAIL_DB_KEY", "").strip()
+    if key:
+        return key
+    try:
+        import keyring
+        key = keyring.get_password(config.KEYRING_SERVICE, _KEY_NAME)
+        if not key and creating:
+            key = secrets.token_hex(32)
+            keyring.set_password(config.KEYRING_SERVICE, _KEY_NAME, key)
+    except Exception:
+        key = None
+    if not key:
+        raise RuntimeError(
+            "No database key: set AMAIL_DB_KEY, or use an OS account with a credential store. "
+            "If the key for an existing database is lost, delete the file and sync again."
+        )
+    return key
+
+
+def _unlock(con, key: str) -> None:
+    if re.fullmatch(r"[0-9a-f]{64}", key):
+        con.execute(f"PRAGMA key = \"x'{key}'\"")           # raw 256-bit key
+    else:
+        con.execute("PRAGMA key = '" + key.replace("'", "''") + "'")   # passphrase
+    try:
+        con.execute("SELECT count(*) FROM sqlite_master").fetchone()
+    except sqlite3.DatabaseError:
+        con.close()
+        raise RuntimeError(
+            f"Cannot open {config.DB_PATH}: wrong key, or the file is not an encrypted database."
+        ) from None
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS emails (
@@ -36,7 +79,9 @@ CREATE VIRTUAL TABLE IF NOT EXISTS emails_fts USING fts5(
 
 def connect() -> sqlite3.Connection:
     os.makedirs(os.path.dirname(config.DB_PATH) or ".", exist_ok=True)
+    key = _key(creating=not os.path.exists(config.DB_PATH))
     con = sqlite3.connect(config.DB_PATH)
+    _unlock(con, key)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys = ON")
     con.enable_load_extension(True)
