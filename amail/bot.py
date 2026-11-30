@@ -14,8 +14,15 @@ def _allowed(update: Update) -> bool:
     return bool(config.TELEGRAM_CHAT_ID) and str(update.effective_chat.id) == config.TELEGRAM_CHAT_ID
 
 
+LOCKED_TEXT = "I'm locked and can't read the mail database. Send: /unlock <your key half>"
+MAX_UNLOCK_ATTEMPTS = 5
+
+
 async def _guard(update: Update) -> bool:
     if _allowed(update):
+        if db.is_locked():
+            await update.message.reply_text(LOCKED_TEXT)
+            return False
         return True
     if not config.TELEGRAM_CHAT_ID:
         await update.message.reply_text(
@@ -99,8 +106,57 @@ async def on_status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await update.message.reply_text(await asyncio.to_thread(_do_status))
 
 
+async def on_unlock(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not _allowed(update):
+        return
+    owner_half = " ".join(context.args or [])
+    try:
+        await update.message.delete()           # keep the key half out of the chat history
+    except Exception:
+        await context.bot.send_message(update.effective_chat.id,
+                                       "I couldn't delete your message; please delete it yourself.")
+    chat = update.effective_chat.id
+    if not db.split_mode():
+        await context.bot.send_message(chat, "This installation doesn't use a split key.")
+    elif not db.is_locked():
+        await context.bot.send_message(chat, "Already unlocked.")
+    elif context.bot_data.get("unlock_failures", 0) >= MAX_UNLOCK_ATTEMPTS:
+        await context.bot.send_message(chat, "Too many wrong attempts. Restart the app to try again.")
+    else:
+        try:
+            await asyncio.to_thread(db.unlock, owner_half)
+        except db.WrongKey:
+            failures = context.bot_data.get("unlock_failures", 0) + 1
+            context.bot_data["unlock_failures"] = failures
+            await context.bot.send_message(
+                chat, f"Wrong key half. {MAX_UNLOCK_ATTEMPTS - failures} attempts left.")
+            return
+        context.bot_data["unlock_failures"] = 0
+        await context.bot.send_message(chat, "Unlocked. Checking for new mail.")
+        if config.SYNC_INTERVAL_MINUTES > 0:
+            context.job_queue.run_once(auto_sync, 1)
+
+
+async def on_lock(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not _allowed(update):
+        return
+    if not db.split_mode():
+        await update.message.reply_text("This installation doesn't use a split key.")
+        return
+    async with _lock:                   # wait for a running search or sync to finish
+        db.lock()
+    await update.message.reply_text("Locked. The key is no longer in memory.")
+
+
+async def _announce_locked(app: Application) -> None:
+    if db.is_locked() and config.TELEGRAM_CHAT_ID:
+        await app.bot.send_message(config.TELEGRAM_CHAT_ID, "I was restarted. " + LOCKED_TEXT)
+
+
 async def auto_sync(context: ContextTypes.DEFAULT_TYPE) -> None:
     """Scheduled job: fetch and index new mail. Silent unless it keeps failing."""
+    if db.is_locked():
+        return
     async with _lock:                   # never overlaps a search or a manual /sync
         try:
             print("auto sync:", await asyncio.to_thread(_do_sync), flush=True)
@@ -118,8 +174,12 @@ async def auto_sync(context: ContextTypes.DEFAULT_TYPE) -> None:
 
 def run() -> None:
     if not config.TELEGRAM_TOKEN:
-        raise RuntimeError("Set TELEGRAM_TOKEN with: python -m amail login")
-    app = Application.builder().token(config.TELEGRAM_TOKEN).build()
+        raise RuntimeError("Set TELEGRAM_TOKEN: run `python -m amail login`, or in split-key "
+                           "mode set TELEGRAM_TOKEN or TELEGRAM_TOKEN_FILE")
+    db.INTERACTIVE = False              # the bot is unlocked through /unlock, never a terminal
+    app = Application.builder().token(config.TELEGRAM_TOKEN).post_init(_announce_locked).build()
+    app.add_handler(CommandHandler("unlock", on_unlock))
+    app.add_handler(CommandHandler("lock", on_lock))
     if config.SYNC_INTERVAL_MINUTES > 0:
         app.job_queue.run_repeating(
             auto_sync, interval=config.SYNC_INTERVAL_MINUTES * 60, first=5, name="auto_sync"

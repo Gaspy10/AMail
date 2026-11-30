@@ -19,6 +19,12 @@ def _secret(name: str) -> str:
     value = _get(name)
     if value:
         return value
+    path = _get(name + "_FILE")          # e.g. a Docker secret mounted as a file
+    if path:
+        with open(path, encoding="utf-8") as f:
+            return f.read().strip()
+    if _get("KEY_PART_FILE"):            # split-key mode: no OS credential store
+        return ""
     try:
         import keyring
         return (keyring.get_password(KEYRING_SERVICE, name) or "").strip()
@@ -45,6 +51,9 @@ TELEGRAM_TOKEN = _secret("TELEGRAM_TOKEN")
 TELEGRAM_CHAT_ID = _get("TELEGRAM_CHAT_ID")
 
 DB_PATH = _get("DB_PATH", "data/amail.db")
+
+# Split-key mode (for a NAS): path of the stored key half. Empty = credential-store mode.
+KEY_PART_FILE = _get("KEY_PART_FILE")
 
 # The bot fetches and indexes new mail this often. 0 turns automatic sync off.
 SYNC_INTERVAL_MINUTES = float(_get("SYNC_INTERVAL_MINUTES", "60"))

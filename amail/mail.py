@@ -6,7 +6,7 @@ from datetime import timezone
 from bs4 import BeautifulSoup
 from imap_tools import AND, MailBox
 
-from . import config
+from . import config, db
 
 # Lines that start the quoted history of a reply (English and Czech clients).
 _QUOTE_START = re.compile(
@@ -70,12 +70,14 @@ def _search(mailbox: MailBox) -> list[str]:
 
 def sync(con: sqlite3.Connection, log=print) -> int:
     """Download emails that are not in the database yet. Returns how many were added."""
-    if not config.EMAIL_USER or not config.EMAIL_PASSWORD:
-        raise RuntimeError("Set EMAIL_USER and EMAIL_PASSWORD in .env")
+    # In split-key mode the mailbox password lives inside the encrypted database.
+    password = config.EMAIL_PASSWORD or db.get_secret(con, "EMAIL_PASSWORD")
+    if not config.EMAIL_USER or not password:
+        raise RuntimeError("Set EMAIL_USER in .env and the password with: python -m amail login")
 
     rows = []
     with MailBox(config.IMAP_HOST).login(
-        config.EMAIL_USER, config.EMAIL_PASSWORD, initial_folder=None
+        config.EMAIL_USER, password, initial_folder=None
     ) as mailbox:
         for folder in _folders(mailbox):
             mailbox.folder.set(folder, readonly=True)

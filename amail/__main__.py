@@ -26,7 +26,21 @@ def main() -> None:
     p_login.add_argument("--from-env", action="store_true",
                          help="only move values found in .env, do not prompt")
     sub.add_parser("logout", help="remove stored secrets from the OS credential store")
+    sub.add_parser("split-init", help="set up split-key mode: create the stored key half "
+                                      "(KEY_PART_FILE) and show your half once")
     args = parser.parse_args()
+
+    if args.command == "split-init":
+        from . import config
+        if not config.KEY_PART_FILE:
+            sys.exit("Set KEY_PART_FILE in .env first, e.g. KEY_PART_FILE=data/key.part")
+        owner_half = db.split_init()
+        print(f"Stored half written to {config.KEY_PART_FILE}\n\n"
+              f"Your half (shown only now, keep it somewhere safe off this machine):\n\n"
+              f"    {owner_half}\n\n"
+              "Neither half opens the database alone. If you lose yours, the database\n"
+              "cannot be opened and has to be rebuilt from the mailbox.")
+        return
 
     if args.command in ("login", "logout"):
         from . import secrets_store
