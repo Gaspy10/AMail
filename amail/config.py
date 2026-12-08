@@ -46,6 +46,9 @@ EMAIL_LIMIT = int(_get("EMAIL_LIMIT", "100"))
 OLLAMA_URL = _get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
 LLM_MODEL = _get("LLM_MODEL", "qwen3.5:4b")
 EMBED_MODEL = _get("EMBED_MODEL", "bge-m3")
+# Worker threads for the models. 0 = let Ollama decide. Set it to the number of cores
+# Ollama is limited to: it counts all cores of the machine, not the ones it may use.
+LLM_THREADS = int(_get("LLM_THREADS", "0"))
 
 TELEGRAM_TOKEN = _secret("TELEGRAM_TOKEN")
 TELEGRAM_CHAT_ID = _get("TELEGRAM_CHAT_ID")

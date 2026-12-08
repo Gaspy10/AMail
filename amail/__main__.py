@@ -39,7 +39,20 @@ def main() -> None:
               f"Your half (shown only now, keep it somewhere safe off this machine):\n\n"
               f"    {owner_half}\n\n"
               "Neither half opens the database alone. If you lose yours, the database\n"
-              "cannot be opened and has to be rebuilt from the mailbox.")
+              "cannot be opened and has to be rebuilt from the mailbox.\n")
+        if sys.stdin and sys.stdin.isatty():
+            # Finish the setup in one go: create the database and store the mailbox password.
+            import getpass
+            db.unlock(owner_half)
+            password = getpass.getpass("Mailbox password (stored inside the encrypted database, "
+                                       "Enter to skip): ").strip()
+            if password:
+                con = db.connect()
+                db.set_secret(con, "EMAIL_PASSWORD", password)
+                con.close()
+                print("Mailbox password saved. Start the bot and send it /unlock <your words>.")
+            else:
+                print("No password stored. Add it later with: python -m amail login")
         return
 
     if args.command in ("login", "logout"):

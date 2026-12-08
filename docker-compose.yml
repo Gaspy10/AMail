@@ -1,0 +1,92 @@
+# AMail on a NAS (or any Docker host), in split-key mode.
+#
+# First start:
+#   1. Put the Telegram bot token in ./nas-secrets/telegram_token
+#   2. Set IMAP_HOST, EMAIL_USER and TELEGRAM_CHAT_ID in .env (see .env.example)
+#   3. docker compose --profile setup run --rm models       # download the models once
+#   4. docker compose run --rm agent python -m amail split-init
+#        -> shows your five words once and asks for the mailbox password
+#   5. docker compose up -d
+#   6. Send the bot:  /unlock <your five words>     (again after every restart)
+#
+# Nothing listens on the host: no ports are published. Ollama is on a network with no
+# route out, so the model cannot send anything anywhere.
+
+services:
+  agent:
+    build: .
+    image: amail-agent
+    restart: unless-stopped
+    depends_on: [ollama]
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp"]
+    cpus: ${AGENT_CPUS:-1}
+    mem_limit: ${AGENT_MEMORY:-768m}
+    environment:
+      IMAP_HOST: ${IMAP_HOST:?set IMAP_HOST in .env}
+      EMAIL_USER: ${EMAIL_USER:?set EMAIL_USER in .env}
+      EMAIL_LIMIT: ${EMAIL_LIMIT:-100}
+      IMAP_FOLDERS: ${IMAP_FOLDERS:-}
+      GMAIL_QUERY: ${GMAIL_QUERY:--category:promotions -in:draft}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:?set TELEGRAM_CHAT_ID in .env}
+      TELEGRAM_TOKEN_FILE: /run/secrets/telegram_token
+      SYNC_INTERVAL_MINUTES: ${SYNC_INTERVAL_MINUTES:-60}
+      LLM_MODEL: ${LLM_MODEL:-qwen3.5:4b}
+      EMBED_MODEL: ${EMBED_MODEL:-bge-m3}
+      # Keep equal to the number of cores in OLLAMA_CPUSET below.
+      LLM_THREADS: ${LLM_THREADS:-4}
+      OLLAMA_URL: http://ollama:11434
+      DB_PATH: /data/amail.db
+      KEY_PART_FILE: /data/key.part
+    secrets: [telegram_token]
+    volumes:
+      - ${DATA_DIR:-amail-data}:/data
+    networks: [models, outside]
+
+  ollama:
+    image: ollama/ollama:${OLLAMA_VERSION:-0.40.19}
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp", "/root/.ollama"]
+    # Pinned to cores, not a time quota: Ollama sizes its thread pool from the cores it
+    # can see, and a quota makes those threads fight each other (about 30x slower).
+    cpuset: ${OLLAMA_CPUSET:-0-3}
+    mem_limit: ${OLLAMA_MEMORY:-8g}
+    environment:
+      OLLAMA_NOPRUNE: "1"
+      OLLAMA_KEEP_ALIVE: 30m
+    volumes:
+      - ${MODELS_DIR:-amail-models}:/root/.ollama/models:ro
+    networks: [models]
+
+  # One-off: downloads the models. The only time Ollama gets internet access.
+  models:
+    profiles: [setup]
+    image: ollama/ollama:${OLLAMA_VERSION:-0.40.19}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >
+        ollama serve & sleep 5 &&
+        ollama pull ${LLM_MODEL:-qwen3.5:4b} &&
+        ollama pull ${EMBED_MODEL:-bge-m3}
+    volumes:
+      - ${MODELS_DIR:-amail-models}:/root/.ollama/models
+    networks: [outside]
+
+networks:
+  models:
+    internal: true        # agent <-> ollama only; no route to the LAN or the internet
+  outside: {}             # agent -> mail server and Telegram (outgoing only)
+
+volumes:
+  amail-data:
+  amail-models:
+
+secrets:
+  telegram_token:
+    file: ${TELEGRAM_TOKEN_SECRET:-./nas-secrets/telegram_token}

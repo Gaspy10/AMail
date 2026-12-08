@@ -1,4 +1,6 @@
 .env
 .venv/
 data/
+nas-data/
+nas-secrets/
 __pycache__/

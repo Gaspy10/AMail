@@ -7,6 +7,7 @@ from . import config
 
 _client = httpx.Client(base_url=config.OLLAMA_URL, timeout=600)
 _think_supported = True
+_THREADS = {"num_thread": config.LLM_THREADS} if config.LLM_THREADS > 0 else {}
 
 
 def chat(system: str, user: str, schema: dict | None = None) -> str:
@@ -18,7 +19,7 @@ def chat(system: str, user: str, schema: dict | None = None) -> str:
             {"role": "user", "content": user},
         ],
         "stream": False,
-        "options": {"temperature": 0, "num_ctx": 8192},
+        "options": {"temperature": 0, "num_ctx": 8192, **_THREADS},
     }
     if schema:
         payload["format"] = schema
@@ -38,6 +39,7 @@ def chat_json(system: str, user: str, schema: dict) -> dict:
 
 
 def embed(texts: list[str]) -> list[list[float]]:
-    r = _client.post("/api/embed", json={"model": config.EMBED_MODEL, "input": texts})
+    r = _client.post("/api/embed", json={"model": config.EMBED_MODEL, "input": texts,
+                                         "options": dict(_THREADS)})
     r.raise_for_status()
     return r.json()["embeddings"]
